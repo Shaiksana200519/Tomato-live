@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select, update
 
 from app.core.database import AsyncSessionLocal
-from app.models.entities import DispatchOffer, Order, RiderProfile
+from app.models.entities import DispatchOffer, Order, OrderEvent, RiderProfile
 from app.services.dispatch import dispatch_order_once
 
 logger = logging.getLogger("dispatch_worker")
@@ -23,6 +23,17 @@ async def expire_stale_offers() -> int:
         expired = res.scalars().all()
         for offer in expired:
             offer.status = "EXPIRED"
+            db.add(OrderEvent(
+                order_id=offer.order_id,
+                event_type="OFFER_EXPIRED",
+                actor_id="dispatch-worker",
+                payload={
+                    "offer_id": str(offer.id),
+                    "rider_id": str(offer.rider_id),
+                    "attempt_number": offer.attempt_number,
+                    "reason": "TTL expired without acceptance; eligible for reassignment",
+                },
+            ))
             await db.execute(
                 update(RiderProfile)
                 .where(
@@ -50,14 +61,14 @@ async def dispatch_unassigned_orders() -> int:
 
     for oid in order_ids:
         async with AsyncSessionLocal() as db:
-            # Skip if there's already an active PENDING offer
+            # Skip if there's already at least one active PENDING offer
             pending_res = await db.execute(
                 select(DispatchOffer.id).where(
                     DispatchOffer.order_id == oid,
                     DispatchOffer.status == "PENDING",
                 )
             )
-            if pending_res.scalar_one_or_none():
+            if pending_res.scalars().first():
                 continue
 
             offer = await dispatch_order_once(db, oid)

@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tomato Live — Operations Dashboard</title>
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    body { background-color: #0b0e1f; color: #e2e8f0; font-family: system-ui, -apple-system, sans-serif; }
+    .panel { background: #131833; border: 1px solid #1f274d; border-radius: 1rem; }
+    .kpi-red    { background: linear-gradient(135deg, #e11d48 0%, #9f1239 55%, #1e1633 100%); }
+    .kpi-amber  { background: linear-gradient(135deg, #d97706 0%, #b45309 55%, #231a2e 100%); }
+    .kpi-green  { background: linear-gradient(135deg, #10b981 0%, #047857 55%, #112633 100%); }
+    .kpi-purple { background: linear-gradient(135deg, #7c3aed 0%, #5b21b6 55%, #1a1738 100%); }
+    .nav-active { background: linear-gradient(90deg, #ef4444 0%, #e11d48 100%); box-shadow: 0 4px 16px rgba(239,68,68,0.35); }
+    .pulse { animation: pulse 1.6s infinite; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+    #map { height: 285px; border-radius: 0.75rem; z-index: 1; }
+    .leaflet-container { background: #e5e7eb; }
+    .rider-pin {
+      width: 28px; height: 28px; border-radius: 9999px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 13px; border: 2px solid #fff;
+    }
+    .pin-busy { background: rgba(239,68,68,0.95); box-shadow: 0 0 12px rgba(239,68,68,0.85); }
+    .pin-avail { background: rgba(16,185,129,0.95); box-shadow: 0 0 10px rgba(16,185,129,0.8); }
+    .pin-off { background: rgba(59,130,246,0.95); box-shadow: 0 0 10px rgba(59,130,246,0.75); }
+    .order-row { cursor: pointer; transition: background 0.15s; }
+    .order-row:hover { background: rgba(56,189,248,0.08); }
+    .order-row.selected { background: rgba(244,63,94,0.14); border-left: 2px solid #f43f5e; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <div class="flex flex-1 overflow-hidden">
+    <!-- Sidebar -->
+    <aside class="w-56 flex flex-col justify-between p-4 shrink-0 hidden md:flex" style="background:#0e1229;border-right:1px solid #1f274d;">
+      <div>
+        <div class="flex items-center gap-2.5 mb-6 px-2">
+          <div class="w-9 h-9 rounded-xl bg-red-600 flex items-center justify-center text-xl shadow-lg">🍅</div>
+          <div>
+            <div class="font-bold text-white leading-tight">Tomato Live</div>
+            <div class="text-xs text-gray-400">Intelligent Delivery</div>
+          </div>
+        </div>
+        <nav class="space-y-1 text-xs font-medium">
+          <a href="#" class="nav-active flex items-center gap-3 px-3 py-2.5 rounded-xl text-white"><span>🏠</span> Dashboard</a>
+          <a href="#orders" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-gray-400 hover:text-white"><span>🧾</span> Orders & Payments</a>
+          <a href="#fleet" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-gray-400 hover:text-white"><span>🛵</span> Riders</a>
+          <a href="#map-sec" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-gray-400 hover:text-white"><span>📍</span> Live Tracking</a>
+          <a href="#concurrency-sec" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-gray-400 hover:text-white"><span>🔒</span> Concurrency Proof</a>
+          <a id="apiDocsLink" href="http://127.0.0.1:8000/docs" target="_blank" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-gray-400 hover:text-white"><span>⚡</span> API Docs ↗</a>
+          <a href="#support" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-gray-400 hover:text-white"><span>🤖</span> AI Support</a>
+        </nav>
+      </div>
+
+      <div class="space-y-3 mt-4">
+        <div class="rounded-xl p-3 text-center" style="background:linear-gradient(135deg,rgba(225,29,72,0.25),rgba(49,46,129,0.7),rgba(88,28,135,0.6));border:1px solid rgba(99,102,241,0.3);">
+          <div class="text-lg mb-1">🚀</div>
+          <div class="text-xs font-bold text-white">Smart Dispatch AI</div>
+          <div class="text-xs text-indigo-200">Zero Double-Assignments</div>
+        </div>
+        <div class="flex items-center gap-2.5 px-2 pt-2" style="border-top:1px solid #1f274d;">
+          <div class="w-8 h-8 rounded-full bg-indigo-500 flex items-center justify-center font-bold text-xs text-white">S</div>
+          <div>
+            <div class="text-xs font-semibold text-white">Sana</div>
+            <div class="text-xs text-gray-400">Admin</div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="flex-1 flex flex-col min-w-0">
+      <!-- Top Bar -->
+      <header class="h-16 px-6 flex items-center justify-between gap-4" style="border-bottom:1px solid #1f274d;background:rgba(14,18,41,0.8);">
+        <div class="flex items-center rounded-xl px-3 py-2 w-full max-w-md" style="background:#151b38;border:1px solid #232c59;">
+          <span class="text-gray-400 mr-2 text-xs">🔍</span>
+          <input id="searchOrder" type="text" placeholder="Search Order ID (e.g. ORD-10472) ... (Ctrl+K)" class="bg-transparent text-xs text-white w-full focus:outline-none" />
+        </div>
+        <div class="flex items-center gap-3 text-xs">
+          <button id="raceBtn" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold shadow">
+            ⚡ 20× Real Race Test
+          </button>
+          <button id="seedBtn" class="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold shadow">
+            + Seed Actors
+          </button>
+          <span id="sysBadge" class="inline-flex items-center gap-1.5 text-yellow-400 font-semibold">
+            <span class="w-2 h-2 rounded-full bg-yellow-400 pulse"></span> Checking API...
+          </span>
+          <div class="hidden lg:block text-right leading-tight">
+            <div id="liveClock" class="text-white font-semibold">--:--</div>
+            <div id="liveDate" class="text-xs text-gray-400">Dec 2026</div>
+          </div>
+        </div>
+      </header>
+
+      <!-- Dashboard Grid -->
+      <div class="p-5 space-y-4 overflow-y-auto flex-1">
+        <!-- Colorful KPI Row -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="kpi-red rounded-2xl p-4 shadow-lg relative overflow-hidden">
+            <div class="flex justify-between items-start relative z-10">
+              <div>
+                <div class="text-xs text-red-100 font-medium">Total Orders <span class="text-xs bg-black bg-opacity-25 px-1.5 py-0.5 rounded ml-1">Sample</span></div>
+                <div class="flex items-baseline gap-2 mt-1">
+                  <span class="text-2xl font-extrabold text-white">8,742</span>
+                  <span class="text-xs font-semibold text-green-200">↑ +12%</span>
+                </div>
+              </div>
+              <span class="w-8 h-8 rounded-lg bg-white bg-opacity-15 flex items-center justify-center text-sm">🛍️</span>
+            </div>
+            <canvas id="spark1" height="26" class="mt-2 relative z-10"></canvas>
+          </div>
+
+          <div class="kpi-amber rounded-2xl p-4 shadow-lg relative overflow-hidden">
+            <div class="flex justify-between items-start relative z-10">
+              <div>
+                <div class="text-xs text-yellow-100 font-medium">Payment Verified <span class="text-xs bg-black bg-opacity-25 px-1.5 py-0.5 rounded ml-1">Sample</span></div>
+                <div class="flex items-baseline gap-2 mt-1">
+                  <span class="text-2xl font-extrabold text-white">98.4%</span>
+                  <span class="text-xs font-semibold text-yellow-200">HMAC-SHA256</span>
+                </div>
+              </div>
+              <span class="w-8 h-8 rounded-lg bg-white bg-opacity-15 flex items-center justify-center text-sm">💳</span>
+            </div>
+            <canvas id="spark2" height="26" class="mt-2 relative z-10"></canvas>
+          </div>
+
+          <div class="kpi-green rounded-2xl p-4 shadow-lg relative overflow-hidden">
+            <div class="flex justify-between items-start relative z-10">
+              <div>
+                <div class="text-xs text-green-100 font-medium">Active Deliveries <span class="text-xs bg-black bg-opacity-25 px-1.5 py-0.5 rounded ml-1">Sample</span></div>
+                <div class="flex items-baseline gap-2 mt-1">
+                  <span class="text-2xl font-extrabold text-white">2,917</span>
+                  <span class="text-xs font-semibold text-green-200">↑ +15%</span>
+                </div>
+              </div>
+              <span class="w-8 h-8 rounded-lg bg-white bg-opacity-15 flex items-center justify-center text-sm">🛵</span>
+            </div>
+            <canvas id="spark3" height="26" class="mt-2 relative z-10"></canvas>
+          </div>
+
+          <div class="kpi-purple rounded-2xl p-4 shadow-lg relative overflow-hidden">
+            <div class="flex justify-between items-start relative z-10">
+              <div>
+                <div class="text-xs text-purple-100 font-medium">Double Assignments <span class="text-xs bg-green-500 bg-opacity-30 text-green-200 px-1.5 py-0.5 rounded ml-1">Live</span></div>
+                <div class="flex items-baseline gap-2 mt-1">
+                  <span class="text-2xl font-extrabold text-white" id="kpiRace">—</span>
+                  <span class="text-xs font-semibold text-purple-200" id="kpiRaceSub">Run test</span>
+                </div>
+              </div>
+              <span class="w-8 h-8 rounded-lg bg-white bg-opacity-15 flex items-center justify-center text-sm">🔒</span>
+            </div>
+            <canvas id="spark4" height="26" class="mt-2 relative z-10"></canvas>
+          </div>
+        </div>
+
+        <!-- Compact Live API Inputs Bar -->
+        <div class="panel p-3 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs items-center relative z-50">
+          <input id="orderIdInput" type="text" placeholder="Real order_id (for SSE & /api/support/ask)" class="rounded-lg px-3 py-1.5 text-white font-mono focus:outline-none" style="background:#0b0e1f;border:1px solid #232c59;" />
+          <input id="offerIdInput" type="text" placeholder="Real offer_id (for /api/eval/race-test)" class="rounded-lg px-3 py-1.5 text-white font-mono focus:outline-none" style="background:#0b0e1f;border:1px solid #232c59;" />
+          <div id="tokenStatusChip" class="rounded-lg px-3 py-1.5 flex items-center justify-between text-gray-400" style="background:#0b0e1f;border:1px solid #232c59;">
+            <span>🔒 No rider authentication tokens loaded</span>
+            <span id="tokenCountBadge" class="text-xs px-1.5 py-0.5 rounded bg-gray-800 text-gray-300 font-semibold">0</span>
+          </div>
+        </div>
+
+        <!-- Map + Analytics Row -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <!-- Live Delivery Map -->
+          <div id="map-sec" class="panel p-4 lg:col-span-2 flex flex-col relative">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div class="font-semibold text-sm text-white flex items-center gap-2 flex-wrap">
+                <span>📍</span> Live Delivery Map
+                <span id="activeOrderChip" class="text-xs px-2.5 py-0.5 rounded-full font-mono text-red-300" style="background:rgba(244,63,94,0.2);border:1px solid rgba(244,63,94,0.4);">
+                  No active tracking session
+                </span>
+              </div>
+              <div class="flex items-center gap-2">
+                <button id="gmapsBtn" class="text-xs px-2.5 py-1 rounded-lg bg-green-600 hover:bg-green-500 text-white font-semibold">
+                  Open in Google Maps ↗
+                </button>
+                <button id="sseBtn" class="text-xs px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold">
+                  Connect Real SSE
+                </button>
+                <span id="sseBadge" class="text-xs px-2.5 py-0.5 rounded-full text-gray-300 flex items-center gap-1.5" style="background:rgba(100,116,139,0.15);border:1px solid rgba(100,116,139,0.3);">
+                  <span class="w-1.5 h-1.5 rounded-full bg-gray-400"></span> Disconnected
+                </span>
+              </div>
+            </div>
+            <!-- Live Telemetry Strip -->
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2 px-3 py-1.5 rounded-lg text-xs" style="background:#0b0e1f;border:1px solid #1f274d;">
+              <span>Rider: <b id="telRider" class="text-white">Unassigned</b></span>
+              <span>Status: <b id="telStatus" class="text-yellow-300">Idle</b></span>
+              <span>ETA: <b id="telEta" class="text-blue-300">—</b></span>
+              <span>Last GPS update: <b id="telTs" class="text-gray-300">—</b></span>
+            </div>
+            <div class="relative">
+              <div id="map"></div>
+              <div class="absolute bottom-3 right-3 rounded-xl px-3 py-2 text-xs space-y-1 text-white" style="z-index:400;background:rgba(14,18,41,0.92);border:1px solid #232c59;">
+                <div class="flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full bg-red-500"></span> Busy</div>
+                <div class="flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full bg-green-500"></span> Available</div>
+                <div class="flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full bg-blue-500"></span> Offline</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Analytics Column -->
+          <div class="space-y-4">
+            <div class="panel p-4">
+              <div class="flex justify-between items-center mb-2">
+                <span class="text-sm font-semibold text-white">Dispatch Performance <span class="text-xs text-gray-400 font-normal">(Sample)</span></span>
+                <select id="perfRange" class="text-xs text-gray-300 rounded-lg px-2 py-1 focus:outline-none" style="background:#0e1229;border:1px solid #232c59;">
+                  <option value="24h">Last 24h</option>
+                  <option value="7d">Last 7d</option>
+                </select>
+              </div>
+              <canvas id="perfChart" height="118"></canvas>
+            </div>
+            <div class="panel p-4">
+              <div class="flex justify-between items-center mb-2">
+                <span class="text-sm font-semibold text-white">Order Status <span class="text-xs text-gray-400 font-normal">(Sample)</span></span>
+                <span class="text-xs text-gray-400 rounded-lg px-2 py-0.5" style="background:#0e1229;border:1px solid #232c59;">Today</span>
+              </div>
+              <div class="flex items-center gap-4">
+                <div class="w-24 h-24 relative">
+                  <canvas id="statusChart"></canvas>
+                  <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                    <span class="text-xs font-extrabold text-white">8,742</span>
+                    <span class="text-xs text-gray-400">Total</span>
+                  </div>
+                </div>
+                <div class="text-xs space-y-1.5 flex-1">
+                  <div class="flex justify-between"><span class="flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full bg-green-400"></span> Delivered</span><span class="font-semibold text-white">62.5%</span></div>
+                  <div class="flex justify-between"><span class="flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full bg-blue-400"></span> In Progress</span><span class="font-semibold text-white">24.7%</span></div>
+                  <div class="flex justify-between"><span class="flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full bg-yellow-400"></span> Pending</span><span class="font-semibold text-white">12.8%</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Orders + Payment Status & AI Support -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div id="orders" class="panel p-4 lg:col-span-2">
+            <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+              <span class="text-sm font-semibold text-white">Recent Orders & Payment Status <span class="text-xs text-yellow-300 px-2 py-0.5 rounded ml-1 font-normal" style="background:rgba(245,158,11,0.15);">Sample Preview</span></span>
+              <div class="flex items-center gap-1.5 text-xs">
+                <button data-filter="ALL" class="pay-filter px-2.5 py-1 rounded-lg bg-red-600 text-white font-semibold">All</button>
+                <button data-filter="PAID" class="pay-filter px-2.5 py-1 rounded-lg text-gray-300" style="background:#0e1229;border:1px solid #232c59;">Paid</button>
+                <button data-filter="PENDING" class="pay-filter px-2.5 py-1 rounded-lg text-gray-300" style="background:#0e1229;border:1px solid #232c59;">Pending</button>
+                <button data-filter="FAILED" class="pay-filter px-2.5 py-1 rounded-lg text-gray-300" style="background:#0e1229;border:1px solid #232c59;">Failed</button>
+              </div>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left">
+                <thead class="text-gray-400" style="border-bottom:1px solid #1f274d;">
+                  <tr>
+                    <th class="pb-2">Order ID</th>
+                    <th class="pb-2">Customer</th>
+                    <th class="pb-2">Restaurant</th>
+                    <th class="pb-2">Payment Status</th>
+                    <th class="pb-2">Amount</th>
+                    <th class="pb-2">Status</th>
+                    <th class="pb-2 text-right">ETA</th>
+                  </tr>
+                </thead>
+                <tbody id="ordersTable"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- AI Support Assistant -->
+          <div id="support" class="panel p-4 flex flex-col">
+            <div class="flex justify-between items-center mb-2">
+              <span class="text-sm font-semibold text-white">✨ AI Support Assistant</span>
+              <span class="text-xs px-2 py-0.5 rounded-full text-green-400" style="background:rgba(16,185,129,0.2);">POST /api/support/ask</span>
+            </div>
+            <div id="chatBox" class="flex-1 space-y-2 text-xs overflow-y-auto mb-2 pr-1" style="max-height:11rem;">
+              <div class="text-gray-200 rounded-xl p-2.5" style="background:#1b2247;">
+                Seed actors or enter a real <b>order_id</b> above to query PostgreSQL via <code>POST /api/support/ask</code>.
+              </div>
+            </div>
+            <div class="flex gap-2">
+              <input id="chatInput" type="text" placeholder="Ask about your order..." class="flex-1 rounded-xl px-3 py-2 text-xs text-white focus:outline-none" style="background:#0e1229;border:1px solid #232c59;" />
+              <button id="chatSend" class="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold">➤</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Concurrency Proof Report + Rider Fleet -->
+        <div id="concurrency-sec" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="panel p-4">
+            <div class="flex justify-between items-center mb-2">
+              <span class="text-sm font-semibold text-white">🔒 Dispatch Race Test Report</span>
+              <span class="text-xs text-green-400 px-2 py-0.5 rounded-full" style="background:rgba(16,185,129,0.15);">SELECT ... FOR UPDATE</span>
+            </div>
+            <div class="grid grid-cols-4 gap-2 mb-2 text-center">
+              <div class="rounded-lg p-2" style="background:#0b0e1f;border:1px solid rgba(16,185,129,0.3);">
+                <div id="repWin" class="text-lg font-extrabold text-green-400">—</div>
+                <div class="text-xs text-gray-400">Winning</div>
+              </div>
+              <div class="rounded-lg p-2" style="background:#0b0e1f;border:1px solid rgba(245,158,11,0.3);">
+                <div id="repRej" class="text-lg font-extrabold text-yellow-400">—</div>
+                <div class="text-xs text-gray-400">Rejected</div>
+              </div>
+              <div class="rounded-lg p-2" style="background:#0b0e1f;border:1px solid rgba(244,63,94,0.3);">
+                <div id="repDup" class="text-lg font-extrabold text-white">—</div>
+                <div class="text-xs text-gray-400">Duplicates</div>
+              </div>
+              <div class="rounded-lg p-2" style="background:#0b0e1f;border:1px solid rgba(56,189,248,0.3);">
+                <div id="repTot" class="text-lg font-extrabold text-blue-400">—</div>
+                <div class="text-xs text-gray-400">Attempts</div>
+              </div>
+            </div>
+            <div id="raceLog" class="rounded-xl p-2.5 font-mono text-xs text-gray-300 h-24 overflow-y-auto space-y-1" style="background:#0b0e1f;border:1px solid #1f274d;">
+              <div><span class="text-green-400">[READY]</span> Click <b>+ Seed Actors</b> once, then <b>⚡ 20× Real Race Test</b>. SSE connects automatically.</div>
+            </div>
+          </div>
+
+          <div id="fleet" class="panel p-4 flex flex-col justify-between">
+            <div class="flex justify-between items-center mb-1">
+              <span class="text-sm font-semibold text-white">🛵 Rider Fleet Utilization <span class="text-xs text-gray-400 font-normal">(Sample)</span></span>
+              <span class="text-xs text-blue-400">Redis GEO + 60s TTL</span>
+            </div>
+            <div class="flex items-center justify-around my-1">
+              <div class="w-20 h-20 relative">
+                <canvas id="fleetChart"></canvas>
+                <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                  <span class="text-xs font-extrabold text-white">76%</span>
+                  <span class="text-xs text-green-400">Online</span>
+                </div>
+              </div>
+              <div class="text-xs space-y-1.5">
+                <div class="flex items-center justify-between gap-4"><span class="text-green-400">● Online</span><span class="font-bold text-white">523</span></div>
+                <div class="flex items-center justify-between gap-4"><span class="text-yellow-400">● Busy</span><span class="font-bold text-white">221</span></div>
+                <div class="flex items-center justify-between gap-4"><span class="text-gray-400">● Offline</span><span class="font-bold text-white">89</span></div>
+              </div>
+              <div class="w-36"><canvas id="fleetWave" height="45"></canvas></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4-Part Live Footer Status Bar -->
+      <footer class="h-9 px-6 flex items-center justify-between text-xs text-gray-400" style="border-top:1px solid #1f274d;background:#0e1229;">
+        <div>🍅 <span class="text-white font-semibold">Tomato Live</span> · Real-Time Food Delivery Platform</div>
+        <div class="flex items-center gap-4">
+          <span id="footApi" class="text-yellow-400">● API</span>
+          <span id="footDb" class="text-yellow-400">● PostgreSQL</span>
+          <span id="footRedis" class="text-yellow-400">● Redis</span>
+          <span id="footWorker" class="text-yellow-400">● Worker</span>
+          <span class="text-gray-500">v1.0.0</span>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    const urlParamApi = new URLSearchParams(window.location.search).get("api");
+    if (urlParamApi) localStorage.setItem("TOMATO_API_URL", urlParamApi.replace(/\/+$/, ""));
+    const API = (
+      window.TOMATO_API_URL ||
+      localStorage.getItem("TOMATO_API_URL") ||
+      (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost" || window.location.protocol === "file:"
+        ? "http://127.0.0.1:8000"
+        : window.location.origin)
+    ).replace(/\/+$/, "");
+
+    const apiDocsLink = document.getElementById("apiDocsLink");
+    if (apiDocsLink) apiDocsLink.href = `${API}/docs`;
+
+    // In-memory token store (never exposed in the DOM or screenshots)
+    let loadedRiderTokens = [];
+    let seededRiderIds = [];
+    let seededOfferIds = [];
+    let isSeeding = false;
+    let isRacing = false;
+    let sseReconnectTimer = null;
+    let sseRetries = 0;
+    const MAX_SSE_RETRIES = 3;
+
+    function updateTokenChip() {
+      const chip = document.getElementById("tokenStatusChip");
+      const count = loadedRiderTokens.length;
+      if (count > 0) {
+        chip.innerHTML = `<span class="text-green-400 font-semibold">🔒 ${count} rider authentication tokens loaded</span><span class="text-xs px-1.5 py-0.5 rounded bg-green-900 text-green-300 font-semibold">${count}</span>`;
+      } else {
+        chip.innerHTML = `<span class="text-gray-400">🔒 No rider authentication tokens loaded</span><span class="text-xs px-1.5 py-0.5 rounded bg-gray-800 text-gray-300 font-semibold">0</span>`;
+      }
+    }
+
+    function setSseState(state, detail = "") {
+      const badge = document.getElementById("sseBadge");
+      const mapStyles = {
+        Connecting:   { dot: "bg-blue-400 pulse", text: "text-blue-300", label: "Connecting" },
+        Live:         { dot: "bg-green-400 pulse", text: "text-green-300", label: "Live" },
+        Reconnecting: { dot: "bg-yellow-400 pulse", text: "text-yellow-300", label: "Reconnecting" },
+        Disconnected: { dot: "bg-red-400", text: "text-red-300", label: "Disconnected" }
+      };
+      const s = mapStyles[state] || mapStyles.Disconnected;
+      badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${s.dot}"></span> ${s.label}${detail ? ` (${detail})` : ""}`;
+      badge.className = `text-xs px-2.5 py-0.5 rounded-full flex items-center gap-1.5 ${s.text}`;
+    }
+
+    const ORDERS = [
+      { id: "ORD-10472", customer: "Sana", restaurant: "Pizza Hut", payment: "PAID", method: "UPI", amount: "₹640", status: "Delivered", eta: "2m ago", rider: "Rider #R1047", pos: [16.512, 80.635] },
+      { id: "ORD-10471", customer: "Ayesha", restaurant: "McDonald's", payment: "PAID", method: "Card", amount: "₹420", status: "Picked Up", eta: "6 min", rider: "Rider #R1052", pos: [16.509, 80.641] },
+      { id: "ORD-10470", customer: "Fathima", restaurant: "KFC", payment: "PENDING", method: "UPI", amount: "₹890", status: "Awaiting Pay", eta: "Hold", rider: "Unassigned", pos: [16.507, 80.646] },
+      { id: "ORD-10469", customer: "Zaid", restaurant: "Domino's", payment: "PAID", method: "Wallet", amount: "₹550", status: "Accepted", eta: "11 min", rider: "Rider #R1039", pos: [16.5062, 80.651] },
+      { id: "ORD-10468", customer: "Hussain", restaurant: "Burger King", payment: "FAILED", method: "Card", amount: "₹310", status: "Cancelled", eta: "—", rider: "Blocked", pos: [16.502, 80.658] }
+    ];
+
+    const payBadge = p => p === "PAID"
+      ? `<span class="px-2 py-0.5 rounded bg-green-900 text-green-300 font-semibold">● Paid</span>`
+      : p === "PENDING"
+      ? `<span class="px-2 py-0.5 rounded bg-yellow-900 text-yellow-300 font-semibold">● Pending</span>`
+      : `<span class="px-2 py-0.5 rounded bg-red-900 text-red-300 font-semibold">● Failed</span>`;
+
+    const statusBadge = s => s === "Delivered"
+      ? "bg-green-900 text-green-300"
+      : s === "Picked Up"
+      ? "bg-blue-900 text-blue-300"
+      : s === "Accepted"
+      ? "bg-purple-900 text-purple-300"
+      : s === "Awaiting Pay"
+      ? "bg-yellow-900 text-yellow-300"
+      : "bg-red-900 text-red-300";
+
+    let selectedId = "ORD-10472", currentFilter = "ALL";
+    function renderOrders(filter = "ALL", query = "") {
+      const tbody = document.getElementById("ordersTable");
+      const rows = ORDERS.filter(o =>
+        (filter === "ALL" || o.payment === filter) &&
+        (!query || o.id.toLowerCase().includes(query) || o.customer.toLowerCase().includes(query))
+      );
+      tbody.innerHTML = rows.map(o => `
+        <tr class="order-row ${o.id === selectedId ? "selected" : ""}" data-id="${o.id}" style="border-bottom:1px solid rgba(31,39,77,0.6);">
+          <td class="py-2 font-mono font-semibold text-white">${o.id}</td>
+          <td>${o.customer}</td>
+          <td class="text-gray-400">${o.restaurant}</td>
+          <td>${payBadge(o.payment)} <span class="text-xs text-gray-500">${o.method}</span></td>
+          <td class="font-semibold text-gray-200">${o.amount}</td>
+          <td><span class="px-2 py-0.5 rounded ${statusBadge(o.status)}">${o.status}</span></td>
+          <td class="text-right text-gray-400">${o.eta}</td>
+        </tr>
+      `).join("");
+      tbody.querySelectorAll(".order-row").forEach(tr => tr.addEventListener("click", () => {
+        const o = ORDERS.find(x => x.id === tr.dataset.id);
+        if (!o) return;
+        selectedId = o.id;
+        document.getElementById("activeOrderChip").textContent = `${o.id} • ${o.payment} (${o.amount}) [Sample]`;
+        document.getElementById("telRider").textContent = o.rider;
+        document.getElementById("telStatus").textContent = o.status;
+        document.getElementById("telEta").textContent = o.eta;
+        activeRider.setLatLng(o.pos).bindPopup(`<b>${o.id}</b><br>${o.rider} • Payment: <b>${o.payment}</b>`);
+        drawRoadRoute(o.pos, dropoffPos);
+        renderOrders(currentFilter, document.getElementById("searchOrder").value.trim().toLowerCase());
+      }));
+    }
+
+    document.querySelectorAll(".pay-filter").forEach(btn => {
+      btn.addEventListener("click", () => {
+        currentFilter = btn.dataset.filter;
+        document.querySelectorAll(".pay-filter").forEach(b => {
+          b.className = "pay-filter px-2.5 py-1 rounded-lg text-gray-300";
+          b.style.cssText = "background:#0e1229;border:1px solid #232c59;";
+        });
+        btn.className = "pay-filter px-2.5 py-1 rounded-lg bg-red-600 text-white font-semibold";
+        btn.style.cssText = "";
+        renderOrders(currentFilter, document.getElementById("searchOrder").value.trim().toLowerCase());
+      });
+    });
+
+    document.getElementById("searchOrder").addEventListener("input", e => {
+      renderOrders(currentFilter, e.target.value.trim().toLowerCase());
+    });
+
+    const updateClock = () => {
+      const now = new Date();
+      document.getElementById("liveClock").textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      document.getElementById("liveDate").textContent = now.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+    };
+    updateClock(); setInterval(updateClock, 10000);
+    window.addEventListener("keydown", e => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault(); document.getElementById("searchOrder").focus();
+      }
+    });
+
+    // Leaflet Map + OSRM Route
+    const map = L.map("map", { zoomControl: true }).setView([16.5062, 80.6480], 14);
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
+      attribution: "&copy; OpenStreetMap contributors",
+      maxZoom: 19
+    }).addTo(map);
+
+    const pickupPos = [16.512, 80.635];
+    const dropoffPos = [16.502, 80.658];
+    const makeIcon = (cls, emoji) => L.divIcon({ className: "", html: `<div class="rider-pin ${cls}">${emoji}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] });
+    const activeRider = L.marker(pickupPos, { icon: makeIcon("pin-busy", "🛵") }).addTo(map).bindPopup("<b>Waiting for real SSE update...</b>");
+    L.marker(dropoffPos, { icon: makeIcon("pin-busy", "🏠") }).addTo(map).bindPopup("<b>Dropoff Location</b>");
+    [[16.518, 80.648], [16.498, 80.642], [16.504, 80.665]].forEach((p, i) => L.marker(p, { icon: makeIcon("pin-avail", "🛵") }).addTo(map).bindPopup(`Available Rider #A10${i + 1}`));
+    [[16.515, 80.625], [16.495, 80.655]].forEach((p, i) => L.marker(p, { icon: makeIcon("pin-off", "🛵") }).addTo(map).bindPopup(`Offline Rider #F20${i + 1}`));
+
+    let routeGlowLayer = null, routeCoreLayer = null;
+    async function drawRoadRoute(start, end) {
+      if (routeGlowLayer) map.removeLayer(routeGlowLayer);
+      if (routeCoreLayer) map.removeLayer(routeCoreLayer);
+      let latLngs = [start, end];
+      try {
+        const url = `https://router.project-osrm.org/route/v1/driving/${start[1]},${start[0]};${end[1]},${end[0]}?overview=full&geometries=geojson`;
+        const res = await fetch(url);
+        const data = await res.json();
+        if (data.routes && data.routes.length > 0) {
+          latLngs = data.routes[0].geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+        }
+      } catch (e) {}
+      routeGlowLayer = L.polyline(latLngs, { color: "#0284c7", weight: 9, opacity: 0.35, lineCap: "round", lineJoin: "round" }).addTo(map);
+      routeCoreLayer = L.polyline(latLngs, { color: "#2563eb", weight: 4.5, opacity: 1, lineCap: "round", lineJoin: "round" }).addTo(map);
+      map.fitBounds(routeCoreLayer.getBounds(), { padding: [35, 35] });
+    }
+    drawRoadRoute(pickupPos, dropoffPos);
+
+    document.getElementById("gmapsBtn").addEventListener("click", () => {
+      const pos = activeRider.getLatLng();
+      window.open(`https://www.google.com/maps/dir/?api=1&origin=${pos.lat},${pos.lng}&destination=${dropoffPos[0]},${dropoffPos[1]}&travelmode=driving`, "_blank");
+    });
+
+    // Charts
+    const drawSpark = (id, data) => new Chart(document.getElementById(id), {
+      type: "line",
+      data: { labels: data.map((_, i) => i), datasets: [{ data, borderColor: "rgba(255,255,255,0.65)", borderWidth: 2, pointRadius: 0, tension: 0.4, fill: true, backgroundColor: "rgba(255,255,255,0.12)" }] },
+      options: { plugins: { legend: { display: false }, tooltip: { enabled: false } }, scales: { x: { display: false }, y: { display: false } } }
+    });
+    drawSpark("spark1", [12,19,15,25,22,34,41]);
+    drawSpark("spark2", [92,94,95,97,96,98,98.4]);
+    drawSpark("spark3", [20,28,25,36,42,48,55]);
+    drawSpark("spark4", [0,0,0,0,0,0,0]);
+
+    const perfChart = new Chart(document.getElementById("perfChart"), {
+      type: "line",
+      data: {
+        labels: ["12AM","4AM","8AM","12PM","4PM","8PM"],
+        datasets: [
+          { label: "Dispatch Time", data: [2.5,2.8,2.2,6.0,3.1,4.0], borderColor: "#ef4444", backgroundColor: "rgba(239,68,68,0.12)", tension: 0.4, fill: true },
+          { label: "Delivery Time", data: [1.5,1.8,1.6,4.8,2.2,3.1], borderColor: "#38bdf8", backgroundColor: "rgba(56,189,248,0.12)", tension: 0.4, fill: true }
+        ]
+      },
+      options: { plugins: { legend: { display: false } }, scales: { x: { ticks: { color: "#94a3b8", font: { size: 9 } }, grid: { color: "#1f274d" } }, y: { ticks: { color: "#94a3b8", font: { size: 9 } }, grid: { color: "#1f274d" } } } }
+    });
+    document.getElementById("perfRange").addEventListener("change", e => {
+      if (e.target.value === "7d") {
+        perfChart.data.labels = ["Mon","Tue","Wed","Thu","Fri","Sat"];
+        perfChart.data.datasets[0].data = [3.1,3.5,2.9,4.2,5.4,4.8];
+        perfChart.data.datasets[1].data = [2.0,2.4,1.9,3.0,3.9,3.2];
+      } else {
+        perfChart.data.labels = ["12AM","4AM","8AM","12PM","4PM","8PM"];
+        perfChart.data.datasets[0].data = [2.5,2.8,2.2,6.0,3.1,4.0];
+        perfChart.data.datasets[1].data = [1.5,1.8,1.6,4.8,2.2,3.1];
+      }
+      perfChart.update();
+    });
+
+    new Chart(document.getElementById("statusChart"), {
+      type: "doughnut",
+      data: { labels: ["Delivered","In Progress","Pending"], datasets: [{ data: [62.5,24.7,12.8], backgroundColor: ["#10b981","#38bdf8","#f59e0b"], borderWidth: 0 }] },
+      options: { cutout: "72%", plugins: { legend: { display: false } } }
+    });
+    new Chart(document.getElementById("fleetChart"), {
+      type: "doughnut",
+      data: { labels: ["Online","Busy","Offline"], datasets: [{ data: [523,221,89], backgroundColor: ["#10b981","#f59e0b","#475569"], borderWidth: 0 }] },
+      options: { cutout: "72%", plugins: { legend: { display: false } } }
+    });
+    new Chart(document.getElementById("fleetWave"), {
+      type: "line",
+      data: { labels: [1,2,3,4,5,6,7], datasets: [{ data: [40,55,48,68,62,76,74], borderColor: "#10b981", borderWidth: 2, pointRadius: 0, tension: 0.4, fill: true, backgroundColor: "rgba(16,185,129,0.18)" }] },
+      options: { plugins: { legend: { display: false } }, scales: { x: { display: false }, y: { display: false } } }
+    });
+
+    const logRace = (msg, cls = "text-gray-300") => {
+      const el = document.getElementById("raceLog");
+      el.innerHTML += `<div class="${cls}">${msg}</div>`;
+      el.scrollTop = el.scrollHeight;
+    };
+
+    // Health Check
+    async function checkHealth() {
+      const sysBadge = document.getElementById("sysBadge");
+      const footApi = document.getElementById("footApi");
+      const footDb = document.getElementById("footDb");
+      const footRedis = document.getElementById("footRedis");
+      const footWorker = document.getElementById("footWorker");
+      try {
+        const r = await fetch(`${API}/health`, { headers: { Accept: "application/json" }, cache: "no-store" });
+        const d = await r.json();
+        const dbOk = d.database === "connected";
+        const redisOk = d.redis === "connected";
+        const workerOk = d.dispatch_worker === "running";
+        sysBadge.innerHTML = `<span class="w-2 h-2 rounded-full ${r.ok ? "bg-green-400 pulse" : "bg-yellow-400"}"></span> ${r.ok ? `Connected (HTTP ${r.status})` : `Degraded (HTTP ${r.status})`}`;
+        sysBadge.className = `inline-flex items-center gap-1.5 font-semibold ${r.ok ? "text-green-400" : "text-yellow-400"}`;
+        footApi.textContent = `● API HTTP ${r.status}`; footApi.className = r.ok ? "text-green-400" : "text-yellow-400";
+        footDb.textContent = dbOk ? "● PostgreSQL Connected" : `● PostgreSQL ${d.database || "Error"}`; footDb.className = dbOk ? "text-green-400" : "text-red-400";
+        footRedis.textContent = redisOk ? "● Redis Connected" : `● Redis ${d.redis || "Offline"}`; footRedis.className = redisOk ? "text-green-400" : "text-red-400";
+        footWorker.textContent = workerOk ? "● Worker Running" : `● Worker ${d.dispatch_worker || "Stopped"}`; footWorker.className = workerOk ? "text-green-400" : "text-red-400";
+      } catch (err) {
+        sysBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-red-400"></span> Offline`;
+        sysBadge.className = "inline-flex items-center gap-1.5 text-red-400 font-semibold";
+        footApi.textContent = "● API Offline"; footApi.className = "text-red-400";
+      }
+    }
+    checkHealth(); setInterval(checkHealth, 10000);
+
+    // Seed Actors (guards against duplicate clicks)
+    document.getElementById("seedBtn").addEventListener("click", async () => {
+      if (isSeeding) return;
+      isSeeding = true;
+      const btn = document.getElementById("seedBtn");
+      const oldText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Seeding...";
+      try {
+        const r = await fetch(`${API}/api/eval/actors`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ customers: 1, restaurants: 1, riders: 20, near: { lat: 16.5062, lng: 80.6480 } })
+        });
+        const d = await r.json();
+        if (d.order_id) document.getElementById("orderIdInput").value = d.order_id;
+        if (d.offer_id) document.getElementById("offerIdInput").value = d.offer_id;
+        loadedRiderTokens = Array.isArray(d.rider_tokens) ? d.rider_tokens : [];
+        seededRiderIds = Array.isArray(d.rider_ids) ? d.rider_ids : [];
+        seededOfferIds = Array.isArray(d.offer_ids) ? d.offer_ids : [];
+        updateTokenChip();
+        logRace(`[SEED ${r.status}] order_id=${d.order_id ?? "—"} | offer_id=${d.offer_id ?? "—"} | ${loadedRiderTokens.length} tokens loaded`, r.ok ? "text-green-400" : "text-red-400");
+      } catch (e) {
+        logRace(`[SEED ERROR] ${e.message}`, "text-red-400");
+      } finally {
+        isSeeding = false;
+        btn.disabled = false;
+        btn.textContent = oldText;
+      }
+    });
+
+    // SSE Connection with Connecting / Live / Reconnecting / Disconnected
+    let evtSource = null;
+    function connectRealSSE(orderIdOverride = null) {
+      const orderId = (orderIdOverride || document.getElementById("orderIdInput").value).trim();
+      const singleToken = loadedRiderTokens[0] || "";
+      if (!orderId) {
+        setSseState("Disconnected", "No order_id");
+        logRace("[SSE] Enter or seed a valid order_id first.", "text-yellow-300");
+        return;
+      }
+      if (!singleToken) {
+        setSseState("Disconnected", "No JWT");
+        logRace("[SSE] Click + Seed Actors first to load authentication tokens.", "text-yellow-300");
+        return;
+      }
+      if (sseReconnectTimer) { clearTimeout(sseReconnectTimer); sseReconnectTimer = null; }
+      if (evtSource) { evtSource.close(); evtSource = null; }
+
+      setSseState("Connecting");
+      document.getElementById("activeOrderChip").textContent = `${orderId} • Connecting...`;
+      const sseUrl = `${API}/api/orders/${encodeURIComponent(orderId)}/track?token=${encodeURIComponent(singleToken)}`;
+      evtSource = new EventSource(sseUrl);
+
+      evtSource.onopen = () => {
+        sseRetries = 0;
+        setSseState("Live");
+        document.getElementById("activeOrderChip").textContent = `${orderId} • Live tracking`;
+        logRace(`[SSE] Live stream connected for order ${orderId}`, "text-green-400");
+      };
+
+      evtSource.onmessage = (e) => {
+        try {
+          const d = JSON.parse(e.data);
+          const ts = new Date().toLocaleTimeString();
+          const lat = typeof d.lat === "number" ? d.lat : d.rider_lat;
+          const lng = typeof d.lng === "number" ? d.lng : d.rider_lng;
+          const riderLabel = d.assigned_rider_id || d.rider_id;
+
+          if (d.status) document.getElementById("telStatus").textContent = d.status;
+          if (riderLabel) document.getElementById("telRider").textContent = riderLabel;
+          if (d.eta_minutes !== undefined && d.eta_minutes !== null) {
+            document.getElementById("telEta").textContent = `${d.eta_minutes} min`;
+          }
+          if (typeof lat === "number" && typeof lng === "number") {
+            document.getElementById("telTs").textContent = ts;
+            activeRider.setLatLng([lat, lng])
+              .bindPopup(`<b>${orderId}</b><br>(${lat.toFixed(4)}, ${lng.toFixed(4)})<br>ETA: ${d.eta_minutes ?? "—"} min • ${ts}`);
+            drawRoadRoute([lat, lng], dropoffPos);
+            document.getElementById("activeOrderChip").textContent = `${orderId} • (${lat.toFixed(4)}, ${lng.toFixed(4)}) • ETA ${d.eta_minutes ?? "—"}m`;
+          }
+        } catch {}
+      };
+
+      evtSource.onerror = () => {
+        if (evtSource) { evtSource.close(); evtSource = null; }
+        if (sseRetries < MAX_SSE_RETRIES) {
+          sseRetries++;
+          setSseState("Reconnecting", `${sseRetries}/${MAX_SSE_RETRIES}`);
+          logRace(`[SSE] Dropped — reconnecting (${sseRetries}/${MAX_SSE_RETRIES})...`, "text-yellow-300");
+          sseReconnectTimer = setTimeout(() => connectRealSSE(orderId), 2500);
+        } else {
+          setSseState("Disconnected");
+          document.getElementById("activeOrderChip").textContent = `${orderId} • Stream disconnected`;
+          logRace(`[SSE] Disconnected for order ${orderId} (check F12 Network tab for HTTP status).`, "text-red-400");
+        }
+      };
+    }
+
+    document.getElementById("sseBtn").addEventListener("click", () => {
+      sseRetries = 0;
+      connectRealSSE();
+    });
+
+    // 20x Race Test (auto-connects SSE on winning order)
+    document.getElementById("raceBtn").addEventListener("click", async () => {
+      if (isRacing) return;
+      const offerId = document.getElementById("offerIdInput").value.trim();
+      const orderId = document.getElementById("orderIdInput").value.trim();
+      if (!offerId || loadedRiderTokens.length === 0) {
+        logRace("[WARN] Click + Seed Actors first to populate offer_id and rider tokens.", "text-yellow-300");
+        return;
+      }
+      isRacing = true;
+      const btn = document.getElementById("raceBtn");
+      btn.disabled = true;
+      logRace(`[RACE] Firing ${loadedRiderTokens.length} parallel accepts via /api/eval/race-test...`, "text-blue-400");
+      try {
+        const r = await fetch(`${API}/api/eval/race-test`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            order_id: orderId,
+            offer_id: offerId,
+            offer_ids: seededOfferIds,
+            rider_ids: seededRiderIds,
+            rider_tokens: loadedRiderTokens
+          })
+        });
+        const d = await r.json();
+        document.getElementById("repWin").textContent = d.winning_rider_200 ?? "—";
+        document.getElementById("repRej").textContent = d.rejected_conflicts_409 ?? "—";
+        document.getElementById("repDup").textContent = d.double_assignments ?? "—";
+        document.getElementById("repTot").textContent = d.concurrent_attempts ?? loadedRiderTokens.length;
+        document.getElementById("kpiRace").textContent = d.double_assignments ?? "—";
+        document.getElementById("kpiRaceSub").textContent = `${d.winning_rider_200} OK / ${d.rejected_conflicts_409} 409`;
+        logRace(`[DONE] 200 OK: ${d.winning_rider_200} | 409: ${d.rejected_conflicts_409} | Other: ${d.other_responses ?? 0}`, d.winning_rider_200 === 1 ? "text-green-400" : "text-yellow-300");
+
+        if (d.winning_rider_200 === 1 && orderId) {
+          document.getElementById("telStatus").textContent = "Assigned";
+          document.getElementById("telRider").textContent = d.winning_rider_id || "Assigned Rider";
+          sseRetries = 0;
+          connectRealSSE(orderId);
+        }
+      } catch (e) {
+        logRace(`[ERROR] ${e.message}`, "text-red-400");
+      } finally {
+        isRacing = false;
+        btn.disabled = false;
+      }
+    });
+
+    // AI Support Assistant
+    document.getElementById("chatSend").addEventListener("click", async () => {
+      const orderId = document.getElementById("orderIdInput").value.trim();
+      const token = loadedRiderTokens[0] || "";
+      const q = document.getElementById("chatInput").value.trim();
+      const chat = document.getElementById("chatBox");
+      if (!q) return;
+      if (!orderId || !token) {
+        chat.innerHTML += `<div class="bg-yellow-900 text-yellow-200 rounded-xl p-2">Click <b>+ Seed Actors</b> or enter a real <b>order_id</b> first.</div>`;
+        return;
+      }
+      chat.innerHTML += `<div class="bg-indigo-600 text-indigo-100 rounded-xl p-2 text-right">${q}</div>`;
+      document.getElementById("chatInput").value = "";
+      try {
+        const r = await fetch(`${API}/api/support/ask`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ order_id: orderId, question: q })
+        });
+        const d = await r.json();
+        chat.innerHTML += `<div class="text-gray-200 rounded-xl p-2.5 text-xs" style="background:#1b2247;">
+          <div>${d.answer ?? JSON.stringify(d)}</div>
+          ${d.status ? `<div class="mt-1 text-gray-400">Status: <b class="text-white">${d.status}</b> • Payment: <b class="text-green-400">${d.payment_status}</b></div>` : ""}
+        </div>`;
+      } catch (e) {
+        chat.innerHTML += `<div class="bg-red-900 text-red-200 rounded-xl p-2">Error: ${e.message}</div>`;
+      }
+      chat.scrollTop = chat.scrollHeight;
+    });
+
+    renderOrders();
+  </script>
+</body>
+</html>

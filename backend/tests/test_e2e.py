@@ -85,34 +85,36 @@ def run():
     print("5. Signed webhook + idempotency OK")
 
     # 6. Restaurant moves PLACED -> ACCEPTED -> READY
-    st, _ = req("POST", f"/api/orders/{order_id}/status", {"status": "ACCEPTED"}, rest_hdr)
-    assert st == 200
-    st, _ = req("POST", f"/api/orders/{order_id}/status", {"status": "READY"}, rest_hdr)
-    assert st == 200
+    st, body = req("POST", f"/api/orders/{order_id}/status", {"status": "ACCEPTED"}, rest_hdr)
+    assert st == 200, f"ACCEPTED failed: {st} {body}"
+    st, body = req("POST", f"/api/orders/{order_id}/status", {"status": "READY"}, rest_hdr)
+    assert st == 200, f"READY failed: {st} {body}"
     print("6. Order READY")
 
     # 7. Rider sends GPS ping near restaurant
-    st, _ = req("POST", f"/api/riders/{rider['id']}/location", {"lat": 16.5062, "lng": 80.6480}, rider_hdr)
-    assert st == 200
+    st, body = req("POST", f"/api/riders/{rider['id']}/location", {"lat": 16.5062, "lng": 80.6480}, rider_hdr)
+    assert st == 200, f"Location ping failed: {st} {body}"
 
-    # 8. Wait for background dispatch worker to create offer
+    # 8. Wait for background dispatch worker to create offer for THIS order
     offer_id = None
-    for _ in range(10):
+    for _ in range(25):
         st, offers_resp = req("GET", f"/api/riders/{rider['id']}/offers", headers=rider_hdr)
         if st == 200 and offers_resp.get("offers"):
-            offer_id = offers_resp["offers"][0]["offer_id"]
-            break
+            match = next((o for o in offers_resp["offers"] if o.get("order_id") == order_id), None)
+            if match:
+                offer_id = match["offer_id"]
+                break
         time.sleep(1.0)
-    assert offer_id, "No offer dispatched within 10s"
+    assert offer_id, "No offer dispatched within 25s"
     print("7. Offer dispatched OK:", offer_id)
 
     # 9. Atomic accept -> PICKED_UP -> DELIVERED
     st, acc = req("POST", f"/api/riders/{rider['id']}/offers/{offer_id}/accept", headers=rider_hdr)
     assert st == 200 and acc["status"] == "ACCEPTED", f"Accept failed: {st} {acc}"
-    st, _ = req("POST", f"/api/orders/{order_id}/status", {"status": "PICKED_UP"}, rider_hdr)
-    assert st == 200
-    st, _ = req("POST", f"/api/orders/{order_id}/status", {"status": "DELIVERED"}, rider_hdr)
-    assert st == 200
+    st, body = req("POST", f"/api/orders/{order_id}/status", {"status": "PICKED_UP"}, rider_hdr)
+    assert st == 200, f"PICKED_UP failed: {st} {body}"
+    st, body = req("POST", f"/api/orders/{order_id}/status", {"status": "DELIVERED"}, rider_hdr)
+    assert st == 200, f"DELIVERED failed: {st} {body}"
     print("8. Accept -> PICKED_UP -> DELIVERED OK")
 
     # 10. Grounded support check
