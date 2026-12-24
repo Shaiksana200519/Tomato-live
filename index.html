@@ -385,6 +385,10 @@
     let sseRetries = 0;
     const MAX_SSE_RETRIES = 3;
 
+    // Single-connection SSE state
+    let evtSource = null;
+    let activeSSEOrderId = null;
+
     function updateTokenChip() {
       const chip = document.getElementById("tokenStatusChip");
       const count = loadedRiderTokens.length;
@@ -647,8 +651,7 @@
       }
     });
 
-    // SSE Connection with Connecting / Live / Reconnecting / Disconnected
-    let evtSource = null;
+    // SSE Connection (strictly ONE active EventSource per selected order)
     function connectRealSSE(orderIdOverride = null) {
       const orderId = (orderIdOverride || document.getElementById("orderIdInput").value).trim();
       const singleToken = loadedRiderTokens[0] || "";
@@ -662,9 +665,16 @@
         logRace("[SSE] Click + Seed Actors first to load authentication tokens.", "text-yellow-300");
         return;
       }
+
+      // Guard: prevent opening a duplicate EventSource for the same order
+      if (evtSource && activeSSEOrderId === orderId && evtSource.readyState !== EventSource.CLOSED) {
+        return;
+      }
+
       if (sseReconnectTimer) { clearTimeout(sseReconnectTimer); sseReconnectTimer = null; }
       if (evtSource) { evtSource.close(); evtSource = null; }
 
+      activeSSEOrderId = orderId;
       setSseState("Connecting");
       document.getElementById("activeOrderChip").textContent = `${orderId} • Connecting...`;
       const sseUrl = `${API}/api/orders/${encodeURIComponent(orderId)}/track?token=${encodeURIComponent(singleToken)}`;
@@ -702,6 +712,7 @@
 
       evtSource.onerror = () => {
         if (evtSource) { evtSource.close(); evtSource = null; }
+        activeSSEOrderId = null;
         if (sseRetries < MAX_SSE_RETRIES) {
           sseRetries++;
           setSseState("Reconnecting", `${sseRetries}/${MAX_SSE_RETRIES}`);
@@ -768,8 +779,8 @@
       }
     });
 
-    // AI Support Assistant
-    document.getElementById("chatSend").addEventListener("click", async () => {
+    // AI Support Assistant (supports Enter key)
+    async function sendSupportMessage() {
       const orderId = document.getElementById("orderIdInput").value.trim();
       const token = loadedRiderTokens[0] || "";
       const q = document.getElementById("chatInput").value.trim();
@@ -796,6 +807,10 @@
         chat.innerHTML += `<div class="bg-red-900 text-red-200 rounded-xl p-2">Error: ${e.message}</div>`;
       }
       chat.scrollTop = chat.scrollHeight;
+    }
+    document.getElementById("chatSend").addEventListener("click", sendSupportMessage);
+    document.getElementById("chatInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") sendSupportMessage();
     });
 
     renderOrders();
