@@ -196,14 +196,18 @@ async def run_race_test(payload: RaceTestRequest, request: Request):
     target_base = (payload.base_url or str(request.base_url)).rstrip("/")
 
     async def attempt(client: httpx.AsyncClient, rider_id: str, offer_id: str, token: str):
-        r = await client.post(
-            f"{target_base}/api/riders/{rider_id}/offers/{offer_id}/accept",
-            headers={"Authorization": f"Bearer {token}"},
-            timeout=15.0,
-        )
-        return r.status_code
+        try:
+            r = await client.post(
+                f"{target_base}/api/riders/{rider_id}/offers/{offer_id}/accept",
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=45.0,
+            )
+            return r.status_code
+        except Exception as e:
+            return f"{type(e).__name__}: {e}"
 
-    async with httpx.AsyncClient() as client:
+    limits = httpx.Limits(max_connections=30, max_keepalive_connections=30)
+    async with httpx.AsyncClient(limits=limits) as client:
         statuses = await asyncio.gather(
             *(
                 attempt(client, rid, oid, tok)
