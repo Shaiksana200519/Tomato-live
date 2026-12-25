@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import httpx
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,7 +33,7 @@ class RaceTestRequest(BaseModel):
     offer_ids: list[str] | None = None
     rider_ids: list[str] | None = None
     rider_tokens: list[str]
-    base_url: str = "http://127.0.0.1:8000"
+    base_url: str | None = None
 
 
 @router.post("/api/eval/actors")
@@ -183,7 +183,7 @@ async def seed_actors(
 
 
 @router.post("/api/eval/race-test")
-async def run_race_test(payload: RaceTestRequest):
+async def run_race_test(payload: RaceTestRequest, request: Request):
     if not payload.rider_tokens:
         return {"error": "Provide at least 2 rider_tokens"}
 
@@ -193,9 +193,11 @@ async def run_race_test(payload: RaceTestRequest):
     if len(rider_ids) != len(payload.rider_tokens):
         return {"error": "Provide matching rider_ids and rider_tokens from /api/eval/actors"}
 
+    target_base = (payload.base_url or str(request.base_url)).rstrip("/")
+
     async def attempt(client: httpx.AsyncClient, rider_id: str, offer_id: str, token: str):
         r = await client.post(
-            f"{payload.base_url}/api/riders/{rider_id}/offers/{offer_id}/accept",
+            f"{target_base}/api/riders/{rider_id}/offers/{offer_id}/accept",
             headers={"Authorization": f"Bearer {token}"},
             timeout=15.0,
         )
