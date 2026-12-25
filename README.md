@@ -29,3 +29,4 @@ Client / Evaluator
        ├──► PostgreSQL (Neon) — Source of truth, row locks, idempotency keys
        ├──► Redis — GEO rider locations, 60s online TTL, Pub/Sub for SSE
        └──► Background Dispatch Worker — Offer expiry & nearest-rider matching
+       

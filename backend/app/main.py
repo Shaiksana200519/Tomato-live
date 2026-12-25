@@ -52,6 +52,7 @@ async def record_api_latency(request: Request, call_next):
 
 
 allowed_origins = [
+    "https://shaiksana200519.github.io",
     "http://127.0.0.1:5500",
     "http://localhost:5500",
     "http://127.0.0.1:8000",
@@ -59,7 +60,7 @@ allowed_origins = [
     "null",
 ]
 deployed_origin = os.getenv("FRONTEND_ORIGIN", "").strip().rstrip("/")
-if deployed_origin:
+if deployed_origin and deployed_origin not in allowed_origins:
     allowed_origins.append(deployed_origin)
 
 app.add_middleware(
