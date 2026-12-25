@@ -185,6 +185,9 @@
                 <button id="gmapsBtn" class="text-xs px-2.5 py-1 rounded-lg bg-green-600 hover:bg-green-500 text-white font-semibold">
                   Open in Google Maps ↗
                 </button>
+                <button id="simRouteBtn" disabled class="text-xs px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-semibold">
+                  Simulate Route
+                </button>
                 <button id="sseBtn" class="text-xs px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold">
                   Connect Real SSE
                 </button>
@@ -389,6 +392,11 @@
     let evtSource = null;
     let activeSSEOrderId = null;
 
+    // Route simulation state
+    let simTimer = null;
+    let winningRiderId = null;
+    let winningRiderToken = null;
+
     function updateTokenChip() {
       const chip = document.getElementById("tokenStatusChip");
       const count = loadedRiderTokens.length;
@@ -414,10 +422,10 @@
 
     const ORDERS = [
       { id: "ORD-10472", customer: "Sana", restaurant: "Pizza Hut", payment: "PAID", method: "UPI", amount: "₹640", status: "Delivered", eta: "2m ago", rider: "Rider #R1047", pos: [16.512, 80.635] },
-      { id: "ORD-10471", customer: "Ayesha", restaurant: "McDonald's", payment: "PAID", method: "Card", amount: "₹420", status: "Picked Up", eta: "6 min", rider: "Rider #R1052", pos: [16.509, 80.641] },
-      { id: "ORD-10470", customer: "Fathima", restaurant: "KFC", payment: "PENDING", method: "UPI", amount: "₹890", status: "Awaiting Pay", eta: "Hold", rider: "Unassigned", pos: [16.507, 80.646] },
-      { id: "ORD-10469", customer: "Zaid", restaurant: "Domino's", payment: "PAID", method: "Wallet", amount: "₹550", status: "Accepted", eta: "11 min", rider: "Rider #R1039", pos: [16.5062, 80.651] },
-      { id: "ORD-10468", customer: "Hussain", restaurant: "Burger King", payment: "FAILED", method: "Card", amount: "₹310", status: "Cancelled", eta: "—", rider: "Blocked", pos: [16.502, 80.658] }
+      { id: "ORD-10471", customer: "Rohit", restaurant: "McDonald's", payment: "PAID", method: "Card", amount: "₹420", status: "Picked Up", eta: "6 min", rider: "Rider #R1052", pos: [16.509, 80.641] },
+      { id: "ORD-10470", customer: "Sai", restaurant: "KFC", payment: "PENDING", method: "UPI", amount: "₹890", status: "Awaiting Pay", eta: "Hold", rider: "Unassigned", pos: [16.507, 80.646] },
+      { id: "ORD-10469", customer: "Teja", restaurant: "Domino's", payment: "PAID", method: "Wallet", amount: "₹550", status: "Accepted", eta: "11 min", rider: "Rider #R1039", pos: [16.5062, 80.651] },
+      { id: "ORD-10468", customer: "Kavya", restaurant: "Burger King", payment: "FAILED", method: "Card", amount: "₹310", status: "Cancelled", eta: "—", rider: "Blocked", pos: [16.502, 80.658] }
     ];
 
     const payBadge = p => p === "PAID"
@@ -624,6 +632,11 @@
     document.getElementById("seedBtn").addEventListener("click", async () => {
       if (isSeeding) return;
       isSeeding = true;
+      stopRouteSimulation();
+      winningRiderId = null;
+      winningRiderToken = null;
+      document.getElementById("simRouteBtn").disabled = true;
+
       const btn = document.getElementById("seedBtn");
       const oldText = btn.textContent;
       btn.disabled = true;
@@ -695,7 +708,7 @@
           const lng = typeof d.lng === "number" ? d.lng : d.rider_lng;
           const riderLabel = d.assigned_rider_id || d.rider_id;
 
-          if (d.status) document.getElementById("telStatus").textContent = d.status;
+          if (d.status && !simTimer) document.getElementById("telStatus").textContent = d.status;
           if (riderLabel) document.getElementById("telRider").textContent = riderLabel;
           if (d.eta_minutes !== undefined && d.eta_minutes !== null) {
             document.getElementById("telEta").textContent = `${d.eta_minutes} min`;
@@ -705,7 +718,8 @@
             activeRider.setLatLng([lat, lng])
               .bindPopup(`<b>${orderId}</b><br>(${lat.toFixed(4)}, ${lng.toFixed(4)})<br>ETA: ${d.eta_minutes ?? "—"} min • ${ts}`);
             drawRoadRoute([lat, lng], dropoffPos);
-            document.getElementById("activeOrderChip").textContent = `${orderId} • (${lat.toFixed(4)}, ${lng.toFixed(4)}) • ETA ${d.eta_minutes ?? "—"}m`;
+            const modeTag = simTimer ? " [Simulated Route]" : "";
+            document.getElementById("activeOrderChip").textContent = `${orderId} • (${lat.toFixed(4)}, ${lng.toFixed(4)}) • ETA ${d.eta_minutes ?? "—"}m${modeTag}`;
           }
         } catch {}
       };
@@ -768,6 +782,10 @@
         if (d.winning_rider_200 === 1 && orderId) {
           document.getElementById("telStatus").textContent = "Assigned";
           document.getElementById("telRider").textContent = d.winning_rider_id || "Assigned Rider";
+          winningRiderId = d.winning_rider_id || null;
+          const winIdx = seededRiderIds.indexOf(winningRiderId);
+          winningRiderToken = winIdx >= 0 ? loadedRiderTokens[winIdx] : (loadedRiderTokens[0] || null);
+          document.getElementById("simRouteBtn").disabled = !(winningRiderId && winningRiderToken);
           sseRetries = 0;
           connectRealSSE(orderId);
         }
@@ -811,6 +829,76 @@
     document.getElementById("chatSend").addEventListener("click", sendSupportMessage);
     document.getElementById("chatInput").addEventListener("keydown", (e) => {
       if (e.key === "Enter") sendSupportMessage();
+    });
+
+    // Labeled Route Simulation (pushes real steps to POST /api/riders/{id}/location -> Redis GEO -> SSE)
+    function stopRouteSimulation(label = "Simulate Route") {
+      if (simTimer) {
+        clearInterval(simTimer);
+        simTimer = null;
+      }
+      const btn = document.getElementById("simRouteBtn");
+      if (btn) {
+        btn.textContent = label;
+        btn.disabled = !(winningRiderId && winningRiderToken);
+      }
+    }
+
+    document.getElementById("simRouteBtn").addEventListener("click", async () => {
+      if (simTimer) {
+        stopRouteSimulation();
+        logRace("[SIM ROUTE] Stopped by user.", "text-yellow-300");
+        return;
+      }
+      if (!winningRiderId || !winningRiderToken) {
+        logRace("[SIM ROUTE] Run the 20x Race Test first to assign a winning rider.", "text-yellow-300");
+        return;
+      }
+
+      const btn = document.getElementById("simRouteBtn");
+      btn.textContent = "Stop Simulation";
+      const totalSteps = 12;
+      let step = 0;
+
+      const startLat = pickupPos[0], startLng = pickupPos[1];
+      const endLat = dropoffPos[0], endLng = dropoffPos[1];
+
+      logRace(`[SIM ROUTE] Starting ${totalSteps}-step simulated route for rider ${winningRiderId}...`, "text-purple-300");
+
+      const sendStep = async () => {
+        if (step > totalSteps) {
+          stopRouteSimulation();
+          logRace("[SIM ROUTE] Completed simulated route to dropoff.", "text-green-400");
+          return;
+        }
+        const t = step / totalSteps;
+        const lat = Number((startLat + (endLat - startLat) * t).toFixed(6));
+        const lng = Number((startLng + (endLng - startLng) * t).toFixed(6));
+        step++;
+
+        try {
+          const res = await fetch(`${API}/api/riders/${encodeURIComponent(winningRiderId)}/location`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${winningRiderToken}`
+            },
+            body: JSON.stringify({ lat, lng })
+          });
+          if (!res.ok) {
+            logRace(`[SIM ROUTE] Step ${step} failed (HTTP ${res.status}).`, "text-red-400");
+            stopRouteSimulation();
+          } else {
+            document.getElementById("telStatus").textContent = "Simulated Route";
+          }
+        } catch (err) {
+          logRace(`[SIM ROUTE] Error: ${err.message}`, "text-red-400");
+          stopRouteSimulation();
+        }
+      };
+
+      await sendStep();
+      simTimer = setInterval(sendStep, 1200);
     });
 
     renderOrders();
